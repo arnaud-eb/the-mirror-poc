@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <title>The Mirror</title>
+  </head>
+  <body>
+    <main id="stage" class="stage">
+      <video id="video" class="mirror" autoplay muted playsinline></video>
+      <img id="still" class="mirror" alt="" hidden />
+      <canvas id="debug" class="mirror"></canvas>
+    </main>
+
+    <pre id="hud" class="hud"></pre>
+
+    <section id="fallback" class="fallback" hidden>
+      <label class="upload" aria-label="Use a selfie instead">
+        <svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true">
+          <path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"
+            d="M4 8h3l2-2.5h6L17 8h3v11H4z" />
+          <circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+        </svg>
+        <span>Use a selfie</span>
+        <input id="file" type="file" accept="image/*" />
+      </label>
+    </section>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
