@@ -11,11 +11,13 @@
     "postinstall": "mkdir -p public/mediapipe && cp node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.* public/mediapipe/"
   },
   "devDependencies": {
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
   },
   "dependencies": {
-    "@mediapipe/tasks-vision": "^1.2.3"
+    "@mediapipe/tasks-vision": "^1.2.3",
+    "three": "^0.187.0"
   }
 }

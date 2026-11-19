@@ -83,3 +83,10 @@ canvas.mirror { pointer-events: none; }
   color: #cfe;
   pointer-events: none;
 }
+
+/* Sized and positioned in JS to match the video's cover rect; mirrored like the video. */
+.glasses {
+  position: absolute;
+  transform: scaleX(-1);
+  pointer-events: none;
+}

@@ -4,7 +4,7 @@ import type { Pose } from './pose';
  * One-euro filter (Casiez et al. 2012): heavy smoothing when still, low lag when moving.
  * minCutoff (Hz) sets jitter at rest; beta sets how fast the cutoff rises with speed.
  */
-class OneEuro {
+export class OneEuro {
   private x: number | null = null;
   private dx = 0;
   constructor(private minCutoff: number, private beta: number, private dCutoff = 1) {}

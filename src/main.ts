@@ -3,6 +3,8 @@ import { Tracker, type FaceResult } from './tracking';
 import { PoseFilter } from './filter';
 import { DebugOverlay } from './debug';
 import type { Pose } from './pose';
+import { GlassesScene } from './scene';
+import { SQUARE_52 } from './frames';
 
 const video = document.querySelector<HTMLVideoElement>('#video')!;
 const still = document.querySelector<HTMLImageElement>('#still')!;
@@ -16,6 +18,8 @@ let source: MirrorSource | null = null;
 // ---- Camera / selfie -------------------------------------------------------
 
 async function startCamera(): Promise<void> {
+  // ?nocam forces the selfie fallback, to test it on a machine with a working camera.
+  if (new URLSearchParams(location.search).has('nocam')) throw new Error('Camera skipped (?nocam)');
   // getUserMedia is undefined outside a secure context (e.g. plain http on a phone).
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera API unavailable');
   const stream = await navigator.mediaDevices.getUserMedia({
@@ -94,14 +98,24 @@ const overlay = new DebugOverlay(
   document.querySelector<HTMLCanvasElement>('#debug')!,
   document.querySelector<HTMLElement>('#hud')!,
 );
-overlay.setVisible(new URLSearchParams(location.search).has('debug'));
+const glasses = new GlassesScene(document.querySelector<HTMLCanvasElement>('#glasses')!);
+glasses.setFrame(SQUARE_52);
+
+function setDebug(on: boolean): void {
+  overlay.setVisible(on);
+  glasses.setDebug(on); // shows the head occluder as a wireframe
+}
+setDebug(new URLSearchParams(location.search).has('debug'));
 window.addEventListener('keydown', (e) => {
-  if (e.key.toLowerCase() === 'd' && !e.metaKey && !e.ctrlKey) overlay.setVisible(!overlay.visible);
+  if (e.key.toLowerCase() === 'd' && !e.metaKey && !e.ctrlKey) setDebug(!overlay.visible);
 });
 
 function loop(now: number): void {
   if (source === video) void trackVideoFrame(now);
-  if (source) overlay.draw(source, face, pose, source === video ? fps : 0);
+  if (source) {
+    glasses.update(source, pose, face?.landmarks ?? null, now);
+    overlay.draw(source, face, pose, source === video ? fps : 0);
+  }
   requestAnimationFrame(loop);
 }
 
