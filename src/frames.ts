@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /**
- * Procedural frames, built in millimetres in a local space where:
+ * Procedural frames, built in real millimetres in a local space where:
  *   origin = centre of the frame front (between the lens centres), back face of the front at z = 0
  *   +X = wearer's left (matches MediaPipe's canonical face), +Y up, +Z out of the face.
  */
@@ -28,12 +28,16 @@ export const SQUARE_52: FrameSpec = {
   depth: 4.5,
   cornerRadius: 6,
   material: 'acetate',
-  color: 0x2a1a12, // dark tortoise brown
+  color: 0x3b2216, // dark brown acetate
 };
 
-const TEMPLE_LENGTH = 135;
-/** Half-width at the ears: temples splay out so they clear the side of the head. */
-const HEAD_HALF_WIDTH = 78;
+/** Forward tilt of the front (bottom towards the cheeks), as real glasses sit. Temples are not tilted. */
+const PANTOSCOPIC_TILT = THREE.MathUtils.degToRad(8);
+const TEMPLE_W = 3.5;
+const TEMPLE_H = 5;
+/** Part of the temple that curls down behind the ear. */
+const TAIL_LENGTH = 30;
+const TAIL_DROP = THREE.MathUtils.degToRad(55);
 
 function roundedRect(path: THREE.Path, cx: number, cy: number, w: number, h: number, r: number): void {
   const x = cx - w / 2, y = cy - h / 2;
@@ -51,26 +55,46 @@ function roundedRect(path: THREE.Path, cx: number, cy: number, w: number, h: num
 
 function frameMaterial(spec: FrameSpec): THREE.Material {
   return spec.material === 'acetate'
-    ? new THREE.MeshPhysicalMaterial({ color: spec.color, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.08 })
+    ? new THREE.MeshPhysicalMaterial({
+        color: spec.color, roughness: 0.4, clearcoat: 0.5, clearcoatRoughness: 0.15, envMapIntensity: 0.6,
+      })
     : new THREE.MeshStandardMaterial({ color: spec.color, metalness: 1, roughness: 0.2 });
 }
 
 const lensMaterial = new THREE.MeshPhysicalMaterial({
   color: 0xffffff,
   transparent: true,
-  opacity: 0.12,
+  opacity: 0.1,
   roughness: 0.02,
   metalness: 0,
-  envMapIntensity: 1.5,
+  envMapIntensity: 1.2,
   depthWrite: false,
 });
 
-export function buildFrame(spec: FrameSpec): THREE.Group {
+/** A bar of the given section from a to b. */
+function bar(a: THREE.Vector3, b: THREE.Vector3, mat: THREE.Material): THREE.Mesh {
+  const dir = b.clone().sub(a);
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(TEMPLE_W, TEMPLE_H, dir.length() + TEMPLE_W), mat);
+  mesh.position.copy(a).add(b).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.normalize());
+  return mesh;
+}
+
+/**
+ * @param earRest where the temple rests on the right ear (wearer's right, x < 0), in this frame's local mm.
+ *                Mirrored for the left. The temple runs straight from the hinge to it, then curls down.
+ */
+export function buildFrame(spec: FrameSpec, earRest: THREE.Vector3): THREE.Group {
   const group = new THREE.Group();
   group.name = spec.id;
+  const front = new THREE.Group();
+  front.rotation.x = PANTOSCOPIC_TILT;
+  group.add(front);
+
   const mat = frameMaterial(spec);
   const lensCx = spec.bridge / 2 + spec.lensWidth / 2;
   const extrude = { depth: spec.depth, bevelEnabled: true, bevelThickness: 0.6, bevelSize: 0.6, bevelSegments: 3, curveSegments: 12 };
+  const hingeY = spec.lensHeight / 2 - 2;
 
   for (const side of [-1, 1]) {
     const cx = side * lensCx;
@@ -81,36 +105,33 @@ export function buildFrame(spec: FrameSpec): THREE.Group {
     const hole = new THREE.Path();
     roundedRect(hole, cx, 0, spec.lensWidth, spec.lensHeight, spec.cornerRadius);
     rim.holes.push(hole);
-    group.add(new THREE.Mesh(new THREE.ExtrudeGeometry(rim, extrude), mat));
+    front.add(new THREE.Mesh(new THREE.ExtrudeGeometry(rim, extrude), mat));
 
-    // Lens: same outline as the hole, sitting mid-depth in the rim.
+    // Lens: same outline as the hole, mid-depth in the rim.
     const lensShape = new THREE.Shape();
     roundedRect(lensShape, cx, 0, spec.lensWidth, spec.lensHeight, spec.cornerRadius);
     const lens = new THREE.Mesh(new THREE.ShapeGeometry(lensShape, 12), lensMaterial);
     lens.position.z = spec.depth / 2;
-    group.add(lens);
+    front.add(lens);
 
     // End piece: from the rim's outer edge out to the total width.
     const rimOuter = lensCx + spec.lensWidth / 2 + spec.rim;
     const endW = Math.max(spec.totalWidth / 2 - rimOuter, 2) + 2; // +2 overlaps the rim
     const end = new THREE.Mesh(new THREE.BoxGeometry(endW, 8, spec.depth), mat);
-    end.position.set(side * (spec.totalWidth / 2 - endW / 2), spec.lensHeight / 2 - 2, spec.depth / 2);
-    group.add(end);
+    end.position.set(side * (spec.totalWidth / 2 - endW / 2), hingeY, spec.depth / 2);
+    front.add(end);
 
-    // Temple: from the hinge at the back of the end piece, back towards the ear, splayed outwards.
-    const hinge = new THREE.Vector3(side * (spec.totalWidth / 2 - 2), spec.lensHeight / 2 - 2, 0);
-    const splay = Math.atan2(Math.max(HEAD_HALF_WIDTH - Math.abs(hinge.x), 0), TEMPLE_LENGTH);
-    const temple = new THREE.Mesh(new THREE.BoxGeometry(3.5, 5, TEMPLE_LENGTH), mat);
-    temple.geometry.translate(0, 0, -TEMPLE_LENGTH / 2); // pivot at the hinge
-    temple.position.copy(hinge);
-    temple.rotation.y = -side * splay;
-    group.add(temple);
+    // Temple: hinge (on the tilted front) → ear rest → tail curling down behind the ear.
+    const hinge = new THREE.Vector3(side * (spec.totalWidth / 2 - TEMPLE_W / 2), hingeY, 0).applyEuler(front.rotation);
+    const ear = new THREE.Vector3(side * Math.abs(earRest.x), earRest.y, earRest.z);
+    const tail = ear.clone().add(new THREE.Vector3(0, -Math.sin(TAIL_DROP), -Math.cos(TAIL_DROP)).multiplyScalar(TAIL_LENGTH));
+    group.add(bar(hinge, ear, mat), bar(ear, tail, mat));
   }
 
   // Bridge: a short bar joining the rims, a little above the lens centres.
   const bridge = new THREE.Mesh(new THREE.BoxGeometry(spec.bridge + 2 * spec.rim, 6, spec.depth), mat);
   bridge.position.set(0, 6, spec.depth / 2);
-  group.add(bridge);
+  front.add(bridge);
 
   return group;
 }

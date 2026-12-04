@@ -21,7 +21,7 @@ export class DebugOverlay {
     this.hud.hidden = !v;
   }
 
-  draw(source: MirrorSource, face: FaceResult | null, smoothed: Pose | null, fps: number): void {
+  draw(source: MirrorSource, face: FaceResult | null, smoothed: Pose | null, fps: number, irisK: number | null): void {
     if (!this.visible) return;
     const { canvas, ctx } = this;
     const dpr = window.devicePixelRatio || 1;
@@ -81,6 +81,7 @@ export class DebugOverlay {
       lines.push(
         `yaw ${a.yaw.toFixed(0)}°  pitch ${a.pitch.toFixed(0)}°  roll ${a.roll.toFixed(0)}°`,
         `z ${smoothed.position[2].toFixed(0)} cm`,
+        `iris scale ${irisK ? irisK.toFixed(2) : 'measuring…'}`,
       );
     } else {
       lines.push('no face');

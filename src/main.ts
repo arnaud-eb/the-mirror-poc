@@ -5,6 +5,7 @@ import { DebugOverlay } from './debug';
 import type { Pose } from './pose';
 import { GlassesScene } from './scene';
 import { SQUARE_52 } from './frames';
+import { ScaleEstimator } from './scale';
 
 const video = document.querySelector<HTMLVideoElement>('#video')!;
 const still = document.querySelector<HTMLImageElement>('#still')!;
@@ -55,6 +56,7 @@ fileInput.addEventListener('change', () => {
 
 let tracker: Tracker | null = null;
 const poseFilter = new PoseFilter();
+const scale = new ScaleEstimator();
 let face: FaceResult | null = null;
 let pose: Pose | null = null; // smoothed
 
@@ -63,6 +65,7 @@ function setSource(s: MirrorSource): void {
   face = null;
   pose = null;
   poseFilter.reset();
+  scale.reset();
   if (s instanceof HTMLImageElement) void trackStill(s);
 }
 
@@ -70,6 +73,7 @@ async function trackStill(img: HTMLImageElement): Promise<void> {
   if (!tracker) return; // trackStill runs again once the tracker loads
   face = await tracker.detectImage(img);
   pose = face?.pose ?? null; // single shot: nothing to smooth
+  if (face) scale.add(face.pose, face.landmarks, img.naturalWidth, img.naturalHeight, true);
 }
 
 let busy = false;
@@ -83,7 +87,10 @@ async function trackVideoFrame(now: number): Promise<void> {
   lastVideoTime = video.currentTime;
   try {
     face = await tracker.detectVideo(video, now);
-    if (face) pose = poseFilter.filter(face.pose, now);
+    if (face) {
+      pose = poseFilter.filter(face.pose, now);
+      scale.add(face.pose, face.landmarks, video.videoWidth, video.videoHeight);
+    }
     else { pose = null; poseFilter.reset(); }
     if (lastDetectT) fps += (1000 / (now - lastDetectT) - fps) * 0.1;
     lastDetectT = now;
@@ -113,8 +120,9 @@ window.addEventListener('keydown', (e) => {
 function loop(now: number): void {
   if (source === video) void trackVideoFrame(now);
   if (source) {
+    glasses.setScale(scale.k);
     glasses.update(source, pose, face?.landmarks ?? null, now);
-    overlay.draw(source, face, pose, source === video ? fps : 0);
+    overlay.draw(source, face, pose, source === video ? fps : 0, scale.k);
   }
   requestAnimationFrame(loop);
 }

@@ -4,28 +4,41 @@ import type { NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { OneEuro } from './filter';
 import { applyPose, type Pose } from './pose';
 import { buildFrame, type FrameSpec } from './frames';
+import { CANONICAL_INDICES, CANONICAL_POSITIONS } from './canonicalFace';
 
 // MediaPipe's face geometry uses a perspective camera with a 63° vertical FOV.
 const FOV_Y_DEG = 63;
 
-// Points on MediaPipe's canonical face model, in cm (+X wearer's left, +Y up, +Z out of the face).
+// Points on MediaPipe's canonical face model, in canonical cm (+X wearer's left, +Y up, +Z out of the face).
 const NOSE_BRIDGE_LM = 168;
 const NOSE_BRIDGE: [number, number, number] = [0, 3.27, 5.24];
-/** Where the frame's local origin sits on the face: at pupil height, just in front of the bridge. */
-const FRAME_ANCHOR = new THREE.Vector3(0, 2.65, 5.7);
-/** Forward tilt of the frame front (bottom towards the cheeks), as real glasses sit. */
-const PANTOSCOPIC_TILT = THREE.MathUtils.degToRad(8);
+/** Frame origin (between lens centres): a little below pupil height, just in front of the nose bridge. */
+const FRAME_ANCHOR = new THREE.Vector3(0, 2.35, 5.4);
+/** Where the right temple rests at the top of the ear (mirrored for the left), just outside the head. */
+const EAR_REST = new THREE.Vector3(-7.8, 2.4, -3.5);
+/** The face mesh occluder is pushed back a little so it never cuts into the frame front. */
+const FACE_OCCLUDER_INSET = 0.3;
 
 export type Source = HTMLVideoElement | HTMLImageElement;
+
+function occluderMaterial(): THREE.Material {
+  return new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
+}
+function debugMaterial(): THREE.Material {
+  return new THREE.MeshBasicMaterial({ color: 0xff00ff, wireframe: true });
+}
 
 export class GlassesScene {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(FOV_Y_DEG, 1, 1, 1000);
-  /** Follows the head pose; children live in canonical face space (cm). */
+  /** Follows the head pose; children live in canonical face space. */
   private head = new THREE.Group();
-  private occluderDebug: THREE.Mesh;
+  private occluderDebug: THREE.Object3D[] = [];
+  private spec: FrameSpec | null = null;
   private frame: THREE.Group | null = null;
+  /** Canonical units per real cm (from the iris); null until measured. */
+  private k: number | null = null;
   // Screen-space correction from the nose bridge landmark, smoothed.
   private corrX = new OneEuro(1.0, 0.05);
   private corrY = new OneEuro(1.0, 0.05);
@@ -35,26 +48,35 @@ export class GlassesScene {
     this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = THREE.NeutralToneMapping; // keeps material colours (ACES greyed the brown)
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
-    const key = new THREE.DirectionalLight(0xffffff, 1.2);
+    const key = new THREE.DirectionalLight(0xffffff, 1.0);
     key.position.set(0, 30, 40);
     this.scene.add(key);
 
-    // Head occluder: an ellipsoid that writes depth only, so temples vanish behind the head.
-    const occGeo = new THREE.SphereGeometry(1, 32, 24);
-    const occluder = new THREE.Mesh(occGeo, new THREE.MeshBasicMaterial({ colorWrite: false }));
-    occluder.position.set(0, 1.5, -2.6);
-    occluder.scale.set(7.5, 10.5, 7.8); // front reaches z ≈ 5.2, just behind the frame
-    occluder.renderOrder = -1;
-    this.occluderDebug = new THREE.Mesh(occGeo, new THREE.MeshBasicMaterial({ color: 0xff00ff, wireframe: true }));
-    this.occluderDebug.position.copy(occluder.position);
-    this.occluderDebug.scale.copy(occluder.scale);
-    this.occluderDebug.visible = false;
-    this.head.add(occluder, this.occluderDebug);
+    // Occluder: invisible, depth-only shapes standing in for the head, so whatever is behind
+    // the head (the far temple, the temples' ends) is hidden. Rendered before everything else.
+    const faceGeo = new THREE.BufferGeometry();
+    faceGeo.setAttribute('position', new THREE.BufferAttribute(CANONICAL_POSITIONS, 3));
+    faceGeo.setIndex(new THREE.BufferAttribute(CANONICAL_INDICES, 1));
+    faceGeo.translate(0, 0, -FACE_OCCLUDER_INSET);
+    const skullGeo = new THREE.SphereGeometry(1, 32, 24);
+    const skull = { position: new THREE.Vector3(0, 2, -5), scale: new THREE.Vector3(7.5, 10.5, 8) };
+
+    for (const [geo, place] of [[faceGeo, null], [skullGeo, skull]] as const) {
+      const occ = new THREE.Mesh(geo, occluderMaterial());
+      const dbg = new THREE.Mesh(geo, debugMaterial());
+      for (const m of [occ, dbg]) {
+        if (place) { m.position.copy(place.position); m.scale.copy(place.scale); }
+      }
+      occ.renderOrder = -1;
+      dbg.visible = false;
+      this.occluderDebug.push(dbg);
+      this.head.add(occ, dbg);
+    }
 
     this.head.matrixAutoUpdate = false;
     this.head.visible = false;
@@ -62,17 +84,33 @@ export class GlassesScene {
   }
 
   setFrame(spec: FrameSpec): void {
+    this.spec = spec;
+    this.rebuild();
+  }
+
+  /** @param k canonical units per real cm at the eyes (see ScaleEstimator) */
+  setScale(k: number | null): void {
+    if (k === this.k || (k && this.k && Math.abs(k / this.k - 1) < 0.02)) return;
+    this.k = k;
+    this.rebuild();
+  }
+
+  private rebuild(): void {
     if (this.frame) this.head.remove(this.frame);
-    const frame = buildFrame(spec);
-    frame.scale.setScalar(0.1); // mm → cm
+    this.frame = null;
+    if (!this.spec || !this.k) return;
+    const mmToCanonical = 0.1 * this.k;
+    // Ear rest point expressed in the frame's own (real mm) space.
+    const earRest = EAR_REST.clone().sub(FRAME_ANCHOR).divideScalar(mmToCanonical);
+    const frame = buildFrame(this.spec, earRest);
+    frame.scale.setScalar(mmToCanonical);
     frame.position.copy(FRAME_ANCHOR);
-    frame.rotation.x = PANTOSCOPIC_TILT;
     this.frame = frame;
     this.head.add(frame);
   }
 
   setDebug(on: boolean): void {
-    this.occluderDebug.visible = on;
+    for (const d of this.occluderDebug) d.visible = on;
   }
 
   /** Size and place the canvas exactly over the visible video (CSS object-fit: cover). */
