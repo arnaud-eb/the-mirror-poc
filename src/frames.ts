@@ -57,7 +57,7 @@ function frameMaterial(spec: FrameSpec): THREE.Material {
   return spec.material === 'acetate'
     ? new THREE.MeshPhysicalMaterial({
         // Low env reflection: the room environment is a bright grey box that otherwise greys the tops.
-        color: spec.color, roughness: 0.45, clearcoat: 0.3, clearcoatRoughness: 0.2, envMapIntensity: 0.3,
+        color: spec.color, roughness: 0.5, clearcoat: 0.15, clearcoatRoughness: 0.3, envMapIntensity: 0.12,
       })
     : new THREE.MeshStandardMaterial({ color: spec.color, metalness: 1, roughness: 0.2 });
 }
