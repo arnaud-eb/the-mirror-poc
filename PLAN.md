@@ -21,6 +21,15 @@ Work through these milestones in order. Stop after each one so I can test.
 - Head occluder so temples hide behind the head
 - **Test:** frame stays on my face when I turn and tilt my head
 
+## M3.5 — One real-looking frame
+- Buy one ready-made eyeglasses model (glTF/GLB) and load it with Three.js's
+  GLTFLoader (ships with three, no new dependency)
+- Normalise it to real millimetres and our frame axes; split temples so the
+  far one can hide and the tail tucks behind the ear
+- Realism basics: soft contact shadow on the nose and cheeks, lens
+  reflections, material tuning
+- **Test:** side by side with a procedural frame: does it stop looking like a sticker?
+
 ## M4 — All frames and the swipe
 - The 4 procedural frames from CLAUDE.md
 - Swipe left/right, mouse drag, arrow keys

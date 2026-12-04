@@ -56,7 +56,8 @@ function roundedRect(path: THREE.Path, cx: number, cy: number, w: number, h: num
 function frameMaterial(spec: FrameSpec): THREE.Material {
   return spec.material === 'acetate'
     ? new THREE.MeshPhysicalMaterial({
-        color: spec.color, roughness: 0.4, clearcoat: 0.5, clearcoatRoughness: 0.15, envMapIntensity: 0.6,
+        // Low env reflection: the room environment is a bright grey box that otherwise greys the tops.
+        color: spec.color, roughness: 0.45, clearcoat: 0.3, clearcoatRoughness: 0.2, envMapIntensity: 0.3,
       })
     : new THREE.MeshStandardMaterial({ color: spec.color, metalness: 1, roughness: 0.2 });
 }
@@ -125,7 +126,11 @@ export function buildFrame(spec: FrameSpec, earRest: THREE.Vector3): THREE.Group
     const hinge = new THREE.Vector3(side * (spec.totalWidth / 2 - TEMPLE_W / 2), hingeY, 0).applyEuler(front.rotation);
     const ear = new THREE.Vector3(side * Math.abs(earRest.x), earRest.y, earRest.z);
     const tail = ear.clone().add(new THREE.Vector3(0, -Math.sin(TAIL_DROP), -Math.cos(TAIL_DROP)).multiplyScalar(TAIL_LENGTH));
-    group.add(bar(hinge, ear, mat), bar(ear, tail, mat));
+    const temple = new THREE.Group();
+    temple.name = side < 0 ? 'temple-right' : 'temple-left';
+    temple.userData.side = side; // outward direction along X, used to hide the far temple
+    temple.add(bar(hinge, ear, mat), bar(ear, tail, mat));
+    group.add(temple);
   }
 
   // Bridge: a short bar joining the rims, a little above the lens centres.

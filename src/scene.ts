@@ -6,8 +6,18 @@ import { applyPose, type Pose } from './pose';
 import { buildFrame, type FrameSpec } from './frames';
 import { CANONICAL_INDICES, CANONICAL_POSITIONS } from './canonicalFace';
 
-// MediaPipe's face geometry uses a perspective camera with a 63° vertical FOV.
-const FOV_Y_DEG = 63;
+// MediaPipe's face geometry assumes a camera with a 63° vertical FOV, and its pose depth follows from that.
+// Real webcams are narrower (a 16:9 laptop camera is ~40° vertical), so taken as-is the head is placed
+// too close and perspective is exaggerated: the frame, ~7cm in front of the sides of the head, looks too big.
+// We render with a typical real camera instead (diagonal FOV, override with ?fov=<diagonal degrees>) and
+// push the head back so it projects to the same place: x/y unchanged, z scaled by the focal-length ratio.
+const MEDIAPIPE_FOV_Y_DEG = 63;
+const DIAGONAL_FOV_DEG = Number(new URLSearchParams(location.search).get('fov')) || 70;
+
+function cameraFovY(sw: number, sh: number): number {
+  const half = THREE.MathUtils.degToRad(DIAGONAL_FOV_DEG / 2);
+  return THREE.MathUtils.radToDeg(2 * Math.atan((Math.tan(half) * sh) / Math.hypot(sw, sh)));
+}
 
 // Points on MediaPipe's canonical face model, in canonical cm (+X wearer's left, +Y up, +Z out of the face).
 const NOSE_BRIDGE_LM = 168;
@@ -15,9 +25,29 @@ const NOSE_BRIDGE: [number, number, number] = [0, 3.27, 5.24];
 /** Frame origin (between lens centres): a little below pupil height, just in front of the nose bridge. */
 const FRAME_ANCHOR = new THREE.Vector3(0, 2.35, 5.4);
 /** Where the right temple rests at the top of the ear (mirrored for the left), just outside the head. */
-const EAR_REST = new THREE.Vector3(-7.8, 2.4, -3.5);
+const EAR_REST = new THREE.Vector3(-7.7, 2.6, -5.5);
+/** Ears (right; mirrored for the left): the temple tail tucks behind them. */
+const EAR = { position: new THREE.Vector3(-8.1, 0.2, -6.2), scale: new THREE.Vector3(0.8, 2.6, 1.8) };
 /** The face mesh occluder is pushed back a little so it never cuts into the frame front. */
 const FACE_OCCLUDER_INSET = 0.3;
+/** Face mesh triangles closer than this to the midline are dropped: the nose would cut the rims. */
+const FACE_OCCLUDER_MIN_X = 3.0;
+/** Hide the far temple once the head turns this far away from it (sin of the angle, ~7°). */
+const FAR_TEMPLE_HIDE = -0.12;
+
+/** Lateral part of the canonical face mesh (cheeks, temples): what can hide a temple. */
+function lateralFaceGeometry(): THREE.BufferGeometry {
+  const idx: number[] = [];
+  for (let t = 0; t < CANONICAL_INDICES.length; t += 3) {
+    const tri = [CANONICAL_INDICES[t], CANONICAL_INDICES[t + 1], CANONICAL_INDICES[t + 2]];
+    if (tri.every((v) => Math.abs(CANONICAL_POSITIONS[v * 3]) >= FACE_OCCLUDER_MIN_X)) idx.push(...tri);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(CANONICAL_POSITIONS, 3));
+  geo.setIndex(idx);
+  geo.translate(0, 0, -FACE_OCCLUDER_INSET);
+  return geo;
+}
 
 export type Source = HTMLVideoElement | HTMLImageElement;
 
@@ -31,7 +61,9 @@ function debugMaterial(): THREE.Material {
 export class GlassesScene {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(FOV_Y_DEG, 1, 1, 1000);
+  private camera = new THREE.PerspectiveCamera(40, 1, 1, 1000);
+  /** Depth multiplier from MediaPipe's camera to ours (focal length ratio). */
+  private depthScale = 1;
   /** Follows the head pose; children live in canonical face space. */
   private head = new THREE.Group();
   private occluderDebug: THREE.Object3D[] = [];
@@ -59,14 +91,12 @@ export class GlassesScene {
 
     // Occluder: invisible, depth-only shapes standing in for the head, so whatever is behind
     // the head (the far temple, the temples' ends) is hidden. Rendered before everything else.
-    const faceGeo = new THREE.BufferGeometry();
-    faceGeo.setAttribute('position', new THREE.BufferAttribute(CANONICAL_POSITIONS, 3));
-    faceGeo.setIndex(new THREE.BufferAttribute(CANONICAL_INDICES, 1));
-    faceGeo.translate(0, 0, -FACE_OCCLUDER_INSET);
-    const skullGeo = new THREE.SphereGeometry(1, 32, 24);
+    const sphere = new THREE.SphereGeometry(1, 32, 24);
     const skull = { position: new THREE.Vector3(0, 2, -5), scale: new THREE.Vector3(7.5, 10.5, 8) };
+    const leftEar = { position: EAR.position.clone().setX(-EAR.position.x), scale: EAR.scale };
+    const parts = [[lateralFaceGeometry(), null], [sphere, skull], [sphere, EAR], [sphere, leftEar]] as const;
 
-    for (const [geo, place] of [[faceGeo, null], [skullGeo, skull]] as const) {
+    for (const [geo, place] of parts) {
       const occ = new THREE.Mesh(geo, occluderMaterial());
       const dbg = new THREE.Mesh(geo, debugMaterial());
       for (const m of [occ, dbg]) {
@@ -109,6 +139,23 @@ export class GlassesScene {
     this.head.add(frame);
   }
 
+  /**
+   * The occluder can't hide the far temple reliably (it runs just outside an approximate head),
+   * so hide it outright once the head turns away from it, as it would be behind the head.
+   */
+  private updateTempleVisibility(): void {
+    if (!this.frame) return;
+    const headPos = new THREE.Vector3().setFromMatrixPosition(this.head.matrix);
+    const toCamera = headPos.clone().negate().normalize();
+    const rotation = new THREE.Quaternion().setFromRotationMatrix(this.head.matrix);
+    for (const temple of this.frame.children) {
+      const side = temple.userData.side as number | undefined;
+      if (!side) continue;
+      const outward = new THREE.Vector3(side, 0, 0).applyQuaternion(rotation);
+      temple.visible = outward.dot(toCamera) > FAR_TEMPLE_HIDE;
+    }
+  }
+
   setDebug(on: boolean): void {
     for (const d of this.occluderDebug) d.visible = on;
   }
@@ -127,7 +174,10 @@ export class GlassesScene {
     if (size.x !== dw || size.y !== dh) this.renderer.setSize(dw, dh, false);
     if (this.camera.aspect !== sw / sh) {
       this.camera.aspect = sw / sh;
+      this.camera.fov = cameraFovY(sw, sh);
       this.camera.updateProjectionMatrix();
+      const focal = (fovDeg: number) => 1 / Math.tan(THREE.MathUtils.degToRad(fovDeg) / 2);
+      this.depthScale = focal(this.camera.fov) / focal(MEDIAPIPE_FOV_Y_DEG);
     }
   }
 
@@ -144,13 +194,14 @@ export class GlassesScene {
       this.corrY.reset();
       this.lastT = null;
     } else {
+      pose = { ...pose, position: [pose.position[0], pose.position[1], pose.position[2] * this.depthScale] };
       // Refine: shift the head so the canonical nose bridge lands on the detected one.
       let dx = 0, dy = 0;
       const lm = landmarks?.[NOSE_BRIDGE_LM];
       if (lm) {
         const p = applyPose(pose, NOSE_BRIDGE);
         const depth = -p[2];
-        const f = 1 / Math.tan(THREE.MathUtils.degToRad(FOV_Y_DEG) / 2);
+        const f = 1 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
         const aspect = sw / sh;
         const u = 0.5 + (0.5 * f * p[0]) / (depth * aspect);
         const v = 0.5 - (0.5 * f * p[1]) / depth;
@@ -167,6 +218,7 @@ export class GlassesScene {
       );
       this.head.matrixWorldNeedsUpdate = true;
       this.head.visible = true;
+      this.updateTempleVisibility();
     }
     this.renderer.render(this.scene, this.camera);
   }
