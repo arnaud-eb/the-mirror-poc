@@ -82,10 +82,11 @@ function bar(a: THREE.Vector3, b: THREE.Vector3, mat: THREE.Material): THREE.Mes
 }
 
 /**
- * @param earRest where the temple rests on the right ear (wearer's right, x < 0), in this frame's local mm.
- *                Mirrored for the left. The temple runs straight from the hinge to it, then curls down.
+ * @param templePath points the right temple passes through after the hinge (wearer's right, x < 0), in this
+ *                   frame's local mm: it bows out around the head, ends resting on the ear, then curls down.
+ *                   Mirrored for the left.
  */
-export function buildFrame(spec: FrameSpec, earRest: THREE.Vector3): THREE.Group {
+export function buildFrame(spec: FrameSpec, templePath: THREE.Vector3[]): THREE.Group {
   const group = new THREE.Group();
   group.name = spec.id;
   const front = new THREE.Group();
@@ -122,14 +123,15 @@ export function buildFrame(spec: FrameSpec, earRest: THREE.Vector3): THREE.Group
     end.position.set(side * (spec.totalWidth / 2 - endW / 2), hingeY, spec.depth / 2);
     front.add(end);
 
-    // Temple: hinge (on the tilted front) → ear rest → tail curling down behind the ear.
+    // Temple: hinge (on the tilted front) → around the head → ear rest → tail curling down behind the ear.
     const hinge = new THREE.Vector3(side * (spec.totalWidth / 2 - TEMPLE_W / 2), hingeY, 0).applyEuler(front.rotation);
-    const ear = new THREE.Vector3(side * Math.abs(earRest.x), earRest.y, earRest.z);
+    const path = templePath.map((p) => new THREE.Vector3(side * Math.abs(p.x), p.y, p.z));
+    const ear = path[path.length - 1];
     const tail = ear.clone().add(new THREE.Vector3(0, -Math.sin(TAIL_DROP), -Math.cos(TAIL_DROP)).multiplyScalar(TAIL_LENGTH));
+    const points = [hinge, ...path, tail];
     const temple = new THREE.Group();
     temple.name = side < 0 ? 'temple-right' : 'temple-left';
-    temple.userData.side = side; // outward direction along X, used to hide the far temple
-    temple.add(bar(hinge, ear, mat), bar(ear, tail, mat));
+    for (let i = 1; i < points.length; i++) temple.add(bar(points[i - 1], points[i], mat));
     group.add(temple);
   }
 
