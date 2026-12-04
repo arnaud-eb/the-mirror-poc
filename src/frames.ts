@@ -73,6 +73,24 @@ const lensMaterial = new THREE.MeshPhysicalMaterial({
 });
 
 /** A bar of the given section from a to b. */
+/**
+ * Temples are drawn this much closer to the camera than they are (view space, cm), along the line of sight
+ * so they don't move on screen. The head occluder is a little wider than the temple's path, so the far
+ * temple is always hidden behind it; this bias lets the near temple, which lies just inside it, still win.
+ */
+const TEMPLE_DEPTH_BIAS_CM = 0.6;
+
+function templeMaterial(base: THREE.Material): THREE.Material {
+  const mat = base.clone();
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      mvPosition.xyz -= normalize(mvPosition.xyz) * ${TEMPLE_DEPTH_BIAS_CM.toFixed(2)};
+      gl_Position = projectionMatrix * mvPosition;`);
+  };
+  mat.customProgramCacheKey = () => 'temple-depth-bias';
+  return mat;
+}
+
 function bar(a: THREE.Vector3, b: THREE.Vector3, mat: THREE.Material): THREE.Mesh {
   const dir = b.clone().sub(a);
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(TEMPLE_W, TEMPLE_H, dir.length() + TEMPLE_W), mat);
@@ -94,6 +112,7 @@ export function buildFrame(spec: FrameSpec, templePath: THREE.Vector3[]): THREE.
   group.add(front);
 
   const mat = frameMaterial(spec);
+  const templeMat = templeMaterial(mat);
   const lensCx = spec.bridge / 2 + spec.lensWidth / 2;
   const extrude = { depth: spec.depth, bevelEnabled: true, bevelThickness: 0.6, bevelSize: 0.6, bevelSegments: 3, curveSegments: 12 };
   const hingeY = spec.lensHeight / 2 - 2;
@@ -131,7 +150,7 @@ export function buildFrame(spec: FrameSpec, templePath: THREE.Vector3[]): THREE.
     const points = [hinge, ...path, tail];
     const temple = new THREE.Group();
     temple.name = side < 0 ? 'temple-right' : 'temple-left';
-    for (let i = 1; i < points.length; i++) temple.add(bar(points[i - 1], points[i], mat));
+    for (let i = 1; i < points.length; i++) temple.add(bar(points[i - 1], points[i], templeMat));
     group.add(temple);
   }
 

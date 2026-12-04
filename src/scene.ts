@@ -37,6 +37,8 @@ const EAR = { position: new THREE.Vector3(-8.1, 0.2, -6.2), scale: new THREE.Vec
 const FACE_OCCLUDER_INSET = 0.3;
 /** Face mesh triangles closer than this to the midline are dropped: the nose would cut the rims. */
 const FACE_OCCLUDER_MIN_X = 3.0;
+/** Face occluder widening: its widest point (7.74 at z -2) must clear the temple bow (8.0). */
+const FACE_OCCLUDER_WIDEN = 1.06;
 
 /** Lateral part of the canonical face mesh (cheekbones, temples): what hides the far temple. */
 function lateralFaceGeometry(): THREE.BufferGeometry {
@@ -49,6 +51,7 @@ function lateralFaceGeometry(): THREE.BufferGeometry {
   geo.setAttribute('position', new THREE.BufferAttribute(CANONICAL_POSITIONS, 3));
   geo.setIndex(idx);
   geo.translate(0, 0, -FACE_OCCLUDER_INSET);
+  geo.scale(FACE_OCCLUDER_WIDEN, 1, 1); // just past the temple's path, so the far temple never peeks out
   return geo;
 }
 
@@ -98,7 +101,8 @@ export class GlassesScene {
     // head, ears), rendered first. The far temple disappears only where the head is really in front of it,
     // and the temple tails tuck behind the ears. The nose is left out: it would cut the rims.
     const sphere = new THREE.SphereGeometry(1, 32, 24);
-    const skull = { position: new THREE.Vector3(0, 2, -5), scale: new THREE.Vector3(7.5, 10.5, 8) };
+    // Wide enough to enclose the temple's rest on the ear (|x| 7.9), so the far tip can't show past the head.
+    const skull = { position: new THREE.Vector3(0, 2, -5), scale: new THREE.Vector3(8.1, 10.5, 8) };
     const leftEar = { position: EAR.position.clone().setX(-EAR.position.x), scale: EAR.scale };
     const origin = { position: new THREE.Vector3(), scale: new THREE.Vector3(1, 1, 1) };
     const parts = [[lateralFaceGeometry(), origin], [sphere, skull], [sphere, EAR], [sphere, leftEar]] as const;
