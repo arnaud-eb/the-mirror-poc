@@ -4,7 +4,6 @@ import type { NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { OneEuro } from './filter';
 import { applyPose, type Pose } from './pose';
 import { buildFrame, type FrameSpec } from './frames';
-import { CANONICAL_INDICES, CANONICAL_POSITIONS } from './canonicalFace';
 
 // MediaPipe's face geometry assumes a camera with a 63° vertical FOV, and its pose depth follows from that.
 // Real webcams are narrower (a 16:9 laptop camera is ~40° vertical), so taken as-is the head is placed
@@ -28,26 +27,8 @@ const FRAME_ANCHOR = new THREE.Vector3(0, 2.35, 5.4);
 const EAR_REST = new THREE.Vector3(-7.7, 2.6, -5.5);
 /** Ears (right; mirrored for the left): the temple tail tucks behind them. */
 const EAR = { position: new THREE.Vector3(-8.1, 0.2, -6.2), scale: new THREE.Vector3(0.8, 2.6, 1.8) };
-/** The face mesh occluder is pushed back a little so it never cuts into the frame front. */
-const FACE_OCCLUDER_INSET = 0.3;
-/** Face mesh triangles closer than this to the midline are dropped: the nose would cut the rims. */
-const FACE_OCCLUDER_MIN_X = 3.0;
 /** Hide the far temple once the head turns this far away from it (sin of the angle, ~7°). */
 const FAR_TEMPLE_HIDE = -0.12;
-
-/** Lateral part of the canonical face mesh (cheeks, temples): what can hide a temple. */
-function lateralFaceGeometry(): THREE.BufferGeometry {
-  const idx: number[] = [];
-  for (let t = 0; t < CANONICAL_INDICES.length; t += 3) {
-    const tri = [CANONICAL_INDICES[t], CANONICAL_INDICES[t + 1], CANONICAL_INDICES[t + 2]];
-    if (tri.every((v) => Math.abs(CANONICAL_POSITIONS[v * 3]) >= FACE_OCCLUDER_MIN_X)) idx.push(...tri);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(CANONICAL_POSITIONS, 3));
-  geo.setIndex(idx);
-  geo.translate(0, 0, -FACE_OCCLUDER_INSET);
-  return geo;
-}
 
 export type Source = HTMLVideoElement | HTMLImageElement;
 
@@ -89,18 +70,20 @@ export class GlassesScene {
     key.position.set(0, 30, 40);
     this.scene.add(key);
 
-    // Occluder: invisible, depth-only shapes standing in for the head, so whatever is behind
-    // the head (the far temple, the temples' ends) is hidden. Rendered before everything else.
+    // Occluder: invisible, depth-only shapes standing in for the back of the head and the ears, so the
+    // temple tails tuck behind the ears. Rendered first. (A face-mesh occluder was tried: it cut the rims
+    // at the nose and the middle of the near temple; the far temple is hidden outright instead.)
     const sphere = new THREE.SphereGeometry(1, 32, 24);
     const skull = { position: new THREE.Vector3(0, 2, -5), scale: new THREE.Vector3(7.5, 10.5, 8) };
     const leftEar = { position: EAR.position.clone().setX(-EAR.position.x), scale: EAR.scale };
-    const parts = [[lateralFaceGeometry(), null], [sphere, skull], [sphere, EAR], [sphere, leftEar]] as const;
+    const parts = [[sphere, skull], [sphere, EAR], [sphere, leftEar]] as const;
 
     for (const [geo, place] of parts) {
       const occ = new THREE.Mesh(geo, occluderMaterial());
       const dbg = new THREE.Mesh(geo, debugMaterial());
       for (const m of [occ, dbg]) {
-        if (place) { m.position.copy(place.position); m.scale.copy(place.scale); }
+        m.position.copy(place.position);
+        m.scale.copy(place.scale);
       }
       occ.renderOrder = -1;
       dbg.visible = false;
