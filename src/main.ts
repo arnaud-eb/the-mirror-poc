@@ -6,6 +6,7 @@ import type { Pose } from './pose';
 import { GlassesScene } from './scene';
 import { SQUARE_52 } from './frames';
 import { ScaleEstimator } from './scale';
+import { loadRealFrame } from './realFrame';
 
 const video = document.querySelector<HTMLVideoElement>('#video')!;
 const still = document.querySelector<HTMLImageElement>('#still')!;
@@ -107,6 +108,7 @@ const overlay = new DebugOverlay(
 );
 const glasses = new GlassesScene(document.querySelector<HTMLCanvasElement>('#glasses')!);
 glasses.setFrame(SQUARE_52);
+void loadRealFrame().then((model) => glasses.setRealModel(model));
 
 function setDebug(on: boolean): void {
   overlay.setVisible(on);
@@ -114,7 +116,9 @@ function setDebug(on: boolean): void {
 }
 setDebug(new URLSearchParams(location.search).has('debug'));
 window.addEventListener('keydown', (e) => {
-  if (e.key.toLowerCase() === 'd' && !e.metaKey && !e.ctrlKey) setDebug(!overlay.visible);
+  if (e.metaKey || e.ctrlKey) return;
+  if (e.key.toLowerCase() === 'd') setDebug(!overlay.visible);
+  if (e.key.toLowerCase() === 'm') glasses.toggleReal(); // real model <-> procedural frame
 });
 
 function loop(now: number): void {

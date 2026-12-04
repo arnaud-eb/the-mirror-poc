@@ -32,7 +32,7 @@ export const SQUARE_52: FrameSpec = {
 };
 
 /** Forward tilt of the front (bottom towards the cheeks), as real glasses sit. Temples are not tilted. */
-const PANTOSCOPIC_TILT = THREE.MathUtils.degToRad(8);
+export const PANTOSCOPIC_TILT = THREE.MathUtils.degToRad(8);
 const TEMPLE_W = 3.5;
 const TEMPLE_H = 5;
 /** Part of the temple that curls down behind the ear. */
@@ -62,7 +62,7 @@ function frameMaterial(spec: FrameSpec): THREE.Material {
     : new THREE.MeshStandardMaterial({ color: spec.color, metalness: 1, roughness: 0.2 });
 }
 
-const lensMaterial = new THREE.MeshPhysicalMaterial({
+export const lensMaterial = new THREE.MeshPhysicalMaterial({
   color: 0xffffff,
   transparent: true,
   opacity: 0.1,
@@ -80,7 +80,7 @@ const lensMaterial = new THREE.MeshPhysicalMaterial({
  */
 const TEMPLE_DEPTH_BIAS_CM = 0.6;
 
-function templeMaterial(base: THREE.Material): THREE.Material {
+export function templeMaterial(base: THREE.Material): THREE.Material {
   const mat = base.clone();
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>

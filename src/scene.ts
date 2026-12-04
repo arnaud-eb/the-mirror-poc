@@ -4,6 +4,7 @@ import type { NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { OneEuro } from './filter';
 import { applyPose, type Pose } from './pose';
 import { buildFrame, type FrameSpec } from './frames';
+import { instantiateRealFrame, type RealFrameModel } from './realFrame';
 import { CANONICAL_INDICES, CANONICAL_POSITIONS } from './canonicalFace';
 
 // MediaPipe's face geometry assumes a camera with a 63° vertical FOV, and its pose depth follows from that.
@@ -125,6 +126,21 @@ export class GlassesScene {
     this.scene.add(this.head);
   }
 
+  /** The purchased model (M3.5), shown instead of the procedural frame while `useReal` is on. */
+  private realModel: RealFrameModel | null = null;
+  useReal = !new URLSearchParams(location.search).has('procedural');
+
+  setRealModel(model: RealFrameModel | null): void {
+    this.realModel = model;
+    this.rebuild();
+  }
+
+  /** Switch between the real model and the procedural frame, for a side-by-side feel. */
+  toggleReal(): void {
+    this.useReal = !this.useReal;
+    this.rebuild();
+  }
+
   setFrame(spec: FrameSpec): void {
     this.spec = spec;
     this.rebuild();
@@ -144,7 +160,9 @@ export class GlassesScene {
     const mmToCanonical = 0.1 * this.k;
     // Temple path expressed in the frame's own (real mm) space.
     const path = [TEMPLE_BOW, EAR_REST].map((p) => p.clone().sub(FRAME_ANCHOR).divideScalar(mmToCanonical));
-    const frame = buildFrame(this.spec, path);
+    const frame = this.useReal && this.realModel
+      ? instantiateRealFrame(this.realModel, path[path.length - 1])
+      : buildFrame(this.spec, path);
     frame.scale.setScalar(mmToCanonical);
     frame.position.copy(FRAME_ANCHOR);
     this.frame = frame;
