@@ -88,7 +88,9 @@ export class GlassesScene {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
-    const key = new THREE.DirectionalLight(0xffffff, 1.0);
+    // Key light from above the camera. Kept soft: when the head tilts back the front faces it and a
+    // broad highlight turned the brown acetate grey.
+    const key = new THREE.DirectionalLight(0xffffff, 0.7);
     key.position.set(0, 30, 40);
     this.scene.add(key);
 
